@@ -18,8 +18,11 @@ inputs:
     description: "Post the Change Ticket as a pull-request comment (true/false)."
     default: "true"
   version-spec:
-    description: "pip requirement for the checker. Override to pin a version or install from source."
-    default: "novyx-blast-radius"
+    description: >-
+      pip requirement for the checker. Empty (default) installs from the
+      action's own pinned source, so it works without a PyPI release. Set to
+      e.g. 'novyx-blast-radius==0.1.0' to install a published version instead.
+    default: ""
   github-token:
     description: "Token used to post the PR comment."
     default: ${{ github.token }}
@@ -36,9 +39,16 @@ runs:
       shell: bash
       env:
         VERSION_SPEC: ${{ inputs.version-spec }}
+        ACTION_PATH: ${{ github.action_path }}
       run: |
         python -m pip install --upgrade pip >/dev/null
-        python -m pip install "$VERSION_SPEC"
+        if [ -n "$VERSION_SPEC" ]; then
+          python -m pip install "$VERSION_SPEC"
+        else
+          # Install from the action's own checked-out source at the pinned ref,
+          # so `uses: novyxlabs/novyx-blast-radius@v1` works without a PyPI release.
+          python -m pip install "$ACTION_PATH"
+        fi
 
     - name: Compute changed files
       shell: bash

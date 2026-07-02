@@ -90,8 +90,12 @@ By default the Action runs with **no database connection**, so it knows structur
     fail-on: block        # block (default) | approval | never
     comment: "true"       # post/update the PR comment
     python-version: "3.11"
-    version-spec: novyx-blast-radius   # pin a version, e.g. novyx-blast-radius==0.1.0
+    version-spec: ""      # default: install from the action's pinned source
 ```
+
+> `version-spec` defaults to installing the checker from the Action's own
+> pinned source, so `@v1` works with no PyPI dependency. Once the package is on
+> PyPI you can set `version-spec: novyx-blast-radius==0.1.0` to pin a release.
 
 - `fail-on: block` — fail only on catastrophic (≥10M row) drops. **Default.**
 - `fail-on: approval` — fail on anything that isn't auto-allowed (strict).

@@ -20,5 +20,4 @@ jobs:
           fetch-depth: 0
       - uses: ./
         with:
-          version-spec: "."
           fail-on: never
