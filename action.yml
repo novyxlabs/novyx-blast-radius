@@ -1,0 +1,116 @@
+name: "Novyx Change Ticket"
+description: >-
+  Review AI-authored SQL migrations (plus GitHub workflow and Terraform changes)
+  and post a self-explaining Change Ticket on the pull request. Gates only the
+  irreversible, high-blast-radius subset.
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  python-version:
+    description: "Python version used to run the checker."
+    default: "3.11"
+  fail-on:
+    description: "When to fail the check: 'block' (default), 'approval', or 'never'."
+    default: "block"
+  comment:
+    description: "Post the Change Ticket as a pull-request comment (true/false)."
+    default: "true"
+  version-spec:
+    description: "pip requirement for the checker. Override to pin a version or install from source."
+    default: "novyx-blast-radius"
+  github-token:
+    description: "Token used to post the PR comment."
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install novyx-blast-radius
+      shell: bash
+      env:
+        VERSION_SPEC: ${{ inputs.version-spec }}
+      run: |
+        python -m pip install --upgrade pip >/dev/null
+        python -m pip install "$VERSION_SPEC"
+
+    - name: Compute changed files
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        if [ -z "${BASE_SHA:-}" ]; then
+          echo "No pull_request base SHA available — this action is designed for pull_request events." >&2
+          : > /tmp/novyx-changed-files.txt
+        else
+          git diff --name-only "$BASE_SHA"...HEAD > /tmp/novyx-changed-files.txt \
+            || git diff --name-only "$BASE_SHA" > /tmp/novyx-changed-files.txt
+        fi
+        cat /tmp/novyx-changed-files.txt || true
+
+    - name: Generate Change Ticket
+      id: ticket
+      shell: bash
+      run: |
+        # novyx-pr-check exits 0 (auto-allow), 2 (requires approval), 3 (block),
+        # or 64 (usage error). Capture the code without aborting under set -e.
+        set +e
+        novyx-pr-check --changed-files /tmp/novyx-changed-files.txt \
+          --format markdown --out /tmp/novyx-change-ticket.md
+        code=$?
+        set -e
+        echo "verdict_code=$code" >> "$GITHUB_OUTPUT"
+        if [ "$code" = "64" ]; then
+          echo "novyx-pr-check failed to run (usage/parse error)." >&2
+          exit 64
+        fi
+        {
+          echo "## Novyx Change Ticket"
+          echo
+          cat /tmp/novyx-change-ticket.md
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Post PR comment
+      if: ${{ inputs.comment == 'true' && github.event.pull_request.number }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+      run: |
+        marker="<!-- novyx-change-ticket -->"
+        # Build the request body with jq so the ticket text (which contains
+        # table/column names from the diff) is never interpolated into the shell.
+        jq -Rs --arg m "$marker" '{body: ($m + "\n" + .)}' \
+          /tmp/novyx-change-ticket.md > /tmp/novyx-comment.json
+        existing=$(gh api "repos/$REPO/issues/$PR/comments" \
+          --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n1)
+        if [ -n "$existing" ]; then
+          gh api -X PATCH "repos/$REPO/issues/comments/$existing" \
+            --input /tmp/novyx-comment.json >/dev/null
+        else
+          gh api -X POST "repos/$REPO/issues/$PR/comments" \
+            --input /tmp/novyx-comment.json >/dev/null
+        fi
+
+    - name: Enforce verdict
+      shell: bash
+      env:
+        FAIL_ON: ${{ inputs.fail-on }}
+        CODE: ${{ steps.ticket.outputs.verdict_code }}
+      run: |
+        # verdict_code: 0 = auto-allow, 2 = requires approval, 3 = block.
+        case "$FAIL_ON" in
+          never)
+            exit 0 ;;
+          approval)
+            if [ "$CODE" = "0" ]; then exit 0; else exit 1; fi ;;
+          *)
+            if [ "$CODE" = "3" ]; then exit 1; else exit 0; fi ;;
+        esac
