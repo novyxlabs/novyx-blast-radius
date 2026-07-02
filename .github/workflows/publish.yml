@@ -1,0 +1,33 @@
+name: Publish to PyPI
+
+# Publishes on a GitHub Release via PyPI Trusted Publishing (OIDC) — no token.
+# One-time setup on PyPI: add a "pending publisher" for this repo with
+# workflow "publish.yml" (https://pypi.org/manage/account/publishing/).
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write  # required for Trusted Publishing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+      - name: Verify version matches tag
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          PKG=$(ls dist/*.tar.gz | sed -E 's/.*novyx_blast_radius-([0-9.]+)\.tar\.gz/\1/')
+          echo "tag=$TAG pkg=$PKG"
+          test "$TAG" = "$PKG"
+      - name: Publish
+        uses: pypa/gh-action-pypi-publish@release/v1
